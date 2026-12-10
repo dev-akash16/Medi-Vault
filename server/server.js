@@ -16,18 +16,15 @@ const PORT = process.env.PORT || 5001;
 
 const startServer = async () => {
   try {
-    // 1. Connect to MongoDB & initialize Google Cloud SQL (if configured)
+    // 1. Connect to MongoDB
     await connectDB();
-    const cloudSqlReady = await initCloudSQL();
 
-    // 2. Restore saved users (with logins/passwords), patients, doctors & records from persistent vault / GCS / Cloud SQL
+    // 2. Restore saved users (with logins/passwords), patients, doctors & records from persistent vault / GCS
     let userCount = await User.countDocuments();
     if (userCount === 0) {
-      await hydrateVaultFromPersistence();
-      userCount = await User.countDocuments();
-    }
-    if (userCount === 0 && cloudSqlReady) {
-      await hydrateFromCloudSQL();
+      await hydrateVaultFromPersistence().catch((err) =>
+        console.warn('[Server] Vault hydration skipped:', err.message)
+      );
       userCount = await User.countDocuments();
     }
 
@@ -38,16 +35,10 @@ const startServer = async () => {
       console.log(`[Server] Database contains ${userCount} active users. Ready.`);
     }
 
-    // Mirror current state immediately to Google Cloud Storage (+ Cloud SQL if configured)
-    await syncVaultNow();
-    if (cloudSqlReady) {
-      syncAllToCloudSQL().catch(() => {});
-    }
-
-    // 3. Start HTTP Server
+    // 3. Start HTTP Server immediately on 0.0.0.0 so Cloud Run TCP health checks succeed fast
     const server = http.createServer(app);
 
-    server.listen(PORT, () => {
+    server.listen(PORT, '0.0.0.0', () => {
       console.log(`====================================================`);
       console.log(` MediVault API Server running on port ${PORT}`);
       console.log(` Environment: ${process.env.NODE_ENV || 'development'}`);
@@ -55,6 +46,17 @@ const startServer = async () => {
       console.log(` Health:      http://localhost:${PORT}/api/health`);
       console.log(`====================================================`);
     });
+
+    // 4. Non-blocking background sync to Cloud Storage & Cloud SQL
+    Promise.resolve()
+      .then(async () => {
+        await syncVaultNow().catch(() => {});
+        const cloudSqlReady = await initCloudSQL().catch(() => false);
+        if (cloudSqlReady) {
+          await syncAllToCloudSQL().catch(() => {});
+        }
+      })
+      .catch(() => {});
 
     const shutdown = async () => {
       console.log('[Server] Gracefully shutting down & saving vault...');

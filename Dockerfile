@@ -10,10 +10,23 @@ RUN npm run build
 FROM node:20-slim
 WORKDIR /app
 
+# Install runtime libraries required by MongoDB binary (libcurl.so.4, libssl3, ca-certificates)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libcurl4 \
+    libssl3 \
+    ca-certificates \
+    xz-utils \
+  && rm -rf /var/lib/apt/lists/*
+
 # Install server dependencies
 WORKDIR /app/server
 COPY server/package*.json ./
 RUN npm install --omit=dev
+
+# Pre-download & cache MongoDB binary inside image so Cloud Run starts in ~2 seconds
+ENV MONGOMS_DOWNLOAD_DIR=/app/.mongodb-binaries
+RUN mkdir -p /app/.mongodb-binaries && \
+    node -e "import('mongodb-memory-server').then(async ({ MongoMemoryServer }) => { const m = await MongoMemoryServer.create(); await m.stop(); console.log('Pre-cached mongod binary!'); })"
 
 # Copy server source
 COPY server/ ./
