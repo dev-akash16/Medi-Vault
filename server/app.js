@@ -44,6 +44,8 @@ app.use(
 // CORS configuration
 const allowedOrigins = [
   process.env.CLIENT_URL || 'http://localhost:5173',
+  'https://dev-akash16.github.io',
+  'https://medivault-platform-298898743699.asia-south1.run.app',
   'http://localhost:3000',
   'http://localhost:5174',
   'http://127.0.0.1:5173',

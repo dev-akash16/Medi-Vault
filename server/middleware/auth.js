@@ -6,11 +6,11 @@ import DoctorProfile from '../models/DoctorProfile.js';
 export const protect = async (req, res, next) => {
   let token;
 
-  // Extract from cookies or Authorization header
-  if (req.cookies && req.cookies.token) {
-    token = req.cookies.token;
-  } else if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
+  // Prefer explicit Authorization Bearer header (cross-origin SPA support), fallback to HttpOnly cookie
+  if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
     token = req.headers.authorization.split(' ')[1];
+  } else if (req.cookies && req.cookies.token && req.cookies.token !== 'none') {
+    token = req.cookies.token;
   }
 
   if (!token) {
