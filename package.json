@@ -1,0 +1,16 @@
+{
+  "name": "medivault",
+  "version": "1.0.0",
+  "description": "MediVault — Unified Digital Health Records Platform",
+  "scripts": {
+    "dev": "./start.sh",
+    "install:all": "cd server && npm install && cd ../client && npm install",
+    "seed": "cd server && npm run seed",
+    "server": "cd server && npm run dev",
+    "client": "cd client && npm run dev",
+    "build": "cd client && npm run build"
+  },
+  "keywords": ["healthcare", "emr", "ehr", "health-records", "medical-platform"],
+  "author": "MediVault Team",
+  "license": "MIT"
+}
