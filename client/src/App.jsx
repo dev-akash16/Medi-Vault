@@ -10,9 +10,14 @@ export const App = () => {
       <AuthProvider>
         <AppRoutes />
         <Toaster
-          position="top-right"
+          position="bottom-right"
+          containerStyle={{
+            bottom: 84,
+            right: 24,
+            zIndex: 9999,
+          }}
           toastOptions={{
-            duration: 4000,
+            duration: 3500,
             style: {
               background: '#0F172A',
               color: '#F8FAFC',

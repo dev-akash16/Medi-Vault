@@ -5,13 +5,14 @@ import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import EmptyState from '../../components/common/EmptyState';
 import api from '../../services/api';
 import { formatDoctorName } from '../../utils/formatters';
-import toast from 'react-hot-toast';
-import { KeyRound, ShieldAlert, Check, X, Stethoscope, Building, Lock, AlertTriangle } from 'lucide-react';
+import { showActionToast } from '../../utils/notifyToast';
+import { KeyRound, Check, X, Lock } from 'lucide-react';
 
 export const AccessPermissionsPage = () => {
   const [permissions, setPermissions] = useState([]);
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [processingId, setProcessingId] = useState(null);
 
   const fetchData = async () => {
     try {
@@ -37,56 +38,125 @@ export const AccessPermissionsPage = () => {
     fetchData();
   }, []);
 
-  const handleApprove = async (requestId) => {
+  const handleApprove = async (reqItem) => {
+    const requestId = reqItem._id;
+    const doctorLabel = formatDoctorName(reqItem.doctor?.user?.name);
+    const prevRequests = requests;
+    const prevPermissions = permissions;
+
+    // Instant UI update + bottom-right floating toast (< 10ms response, zero page jump)
+    setProcessingId(requestId);
+    setRequests((prev) => prev.map((r) => (r._id === requestId ? { ...r, status: 'approved' } : r)));
+    setPermissions((prev) => {
+      const exists = prev.some((p) => p.doctor?._id === reqItem.doctor?._id && p.status === 'active');
+      if (exists) return prev;
+      return [
+        {
+          _id: `optimistic-${requestId}`,
+          doctor: reqItem.doctor,
+          scopes: reqItem.requestedScopes || [],
+          grantedAt: new Date().toISOString(),
+          status: 'active',
+        },
+        ...prev,
+      ];
+    });
+
+    showActionToast({
+      title: 'Consent Granted',
+      message: `${doctorLabel} can now view your approved medical records.`,
+      variant: 'success',
+    });
+
     try {
       const res = await api.post(`/access/requests/${requestId}/approve`, {});
       if (res.data.success) {
-        toast.success('Access permission granted to doctor.');
         fetchData();
+      } else {
+        setRequests(prevRequests);
+        setPermissions(prevPermissions);
+        showActionToast({ title: 'Approval Failed', message: 'Could not approve doctor request.', variant: 'error' });
       }
     } catch (err) {
-      toast.error('Failed to approve request.');
+      setRequests(prevRequests);
+      setPermissions(prevPermissions);
+      showActionToast({ title: 'Approval Failed', message: 'Could not approve doctor request.', variant: 'error' });
+    } finally {
+      setProcessingId(null);
     }
   };
 
-  const handleReject = async (requestId) => {
+  const handleReject = async (reqItem) => {
+    const requestId = reqItem._id;
+    const doctorLabel = formatDoctorName(reqItem.doctor?.user?.name);
+    const prevRequests = requests;
+
+    setProcessingId(requestId);
+    setRequests((prev) => prev.map((r) => (r._id === requestId ? { ...r, status: 'rejected' } : r)));
+    showActionToast({
+      title: 'Request Declined',
+      message: `Access request from ${doctorLabel} has been declined.`,
+      variant: 'info',
+    });
+
     try {
       const res = await api.post(`/access/requests/${requestId}/reject`, {
         responseNotes: 'Declined by patient',
       });
       if (res.data.success) {
-        toast.success('Access request declined.');
         fetchData();
+      } else {
+        setRequests(prevRequests);
+        showActionToast({ title: 'Action Failed', message: 'Failed to reject request.', variant: 'error' });
       }
     } catch (err) {
-      toast.error('Failed to reject request.');
+      setRequests(prevRequests);
+      showActionToast({ title: 'Action Failed', message: 'Failed to reject request.', variant: 'error' });
+    } finally {
+      setProcessingId(null);
     }
   };
 
-  const handleRevoke = async (permissionId) => {
-    if (!window.confirm('Are you sure you want to revoke this doctor\'s access to your medical records? They will be immediately blocked from viewing your clinical history.')) {
+  const handleRevoke = async (permItem) => {
+    const permissionId = permItem._id;
+    if (
+      !window.confirm(
+        "Are you sure you want to revoke this doctor's access to your medical records? They will be immediately blocked from viewing your clinical history."
+      )
+    ) {
       return;
     }
+
+    const doctorLabel = formatDoctorName(permItem.doctor?.user?.name);
+    const prevPermissions = permissions;
+
+    setPermissions((prev) => prev.filter((p) => p._id !== permissionId));
+    showActionToast({
+      title: 'Access Revoked',
+      message: `${doctorLabel} has been blocked from viewing your records.`,
+      variant: 'info',
+    });
 
     try {
       const res = await api.delete(`/access/permissions/${permissionId}`);
       if (res.data.success) {
-        toast.success('Doctor authorization successfully revoked.');
         fetchData();
+      } else {
+        setPermissions(prevPermissions);
+        showActionToast({ title: 'Revoke Failed', message: 'Failed to revoke access.', variant: 'error' });
       }
     } catch (err) {
-      toast.error('Failed to revoke access.');
+      setPermissions(prevPermissions);
+      showActionToast({ title: 'Revoke Failed', message: 'Failed to revoke access.', variant: 'error' });
     }
   };
 
   const pendingRequests = requests.filter((r) => r.status === 'pending');
 
-  if (loading) return <LoadingSkeleton count={3} />;
-
   return (
-    <div className="space-y-8">
-      {/* Header */}
-      <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/90 shadow-card">
+    <div className="space-y-8 [overflow-anchor:none]">
+      {/* Header always mounted immediately to keep CLS near 0.00 */}
+      <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/90 shadow-card min-h-[132px]">
         <span className="text-xs uppercase font-bold tracking-wider text-medivault-700">Consent & Privacy Control</span>
         <h1 className="text-2xl font-black text-slate-900 tracking-tight mt-1">Doctor Access Permissions</h1>
         <p className="text-xs text-slate-500 mt-1 max-w-2xl">
@@ -95,16 +165,21 @@ export const AccessPermissionsPage = () => {
       </div>
 
       {/* PENDING REQUESTS SECTION */}
-      <div className="space-y-4">
+      <div className="space-y-4 min-h-[148px] [contain:layout]">
         <div className="flex items-center gap-2">
           <KeyRound className="w-5 h-5 text-amber-600" />
           <h3 className="text-lg font-bold text-slate-900">
-            Pending Doctor Access Requests ({pendingRequests.length})
+            Pending Doctor Access Requests ({loading ? '...' : pendingRequests.length})
           </h3>
         </div>
 
-        {pendingRequests.length === 0 ? (
-          <div className="p-6 bg-white rounded-2xl border border-slate-200/80 text-center text-xs text-slate-500">
+        {loading ? (
+          <div className="h-[74px] bg-white rounded-2xl border border-slate-200/80 p-5 animate-pulse flex items-center justify-between">
+            <div className="h-3.5 bg-slate-200 rounded w-1/3" />
+            <div className="h-7 bg-slate-100 rounded-lg w-28" />
+          </div>
+        ) : pendingRequests.length === 0 ? (
+          <div className="p-6 bg-white rounded-2xl border border-slate-200/80 text-center text-xs text-slate-500 min-h-[74px] flex items-center justify-center">
             No incoming access requests pending your review.
           </div>
         ) : (
@@ -152,7 +227,8 @@ export const AccessPermissionsPage = () => {
                     variant="primary"
                     size="sm"
                     icon={Check}
-                    onClick={() => handleApprove(req._id)}
+                    disabled={processingId === req._id}
+                    onClick={() => handleApprove(req)}
                   >
                     Grant Consent
                   </Button>
@@ -160,8 +236,9 @@ export const AccessPermissionsPage = () => {
                     variant="secondary"
                     size="sm"
                     icon={X}
+                    disabled={processingId === req._id}
                     className="text-rose-600 hover:bg-rose-50"
-                    onClick={() => handleReject(req._id)}
+                    onClick={() => handleReject(req)}
                   >
                     Decline
                   </Button>
@@ -173,15 +250,17 @@ export const AccessPermissionsPage = () => {
       </div>
 
       {/* ACTIVE AUTHORIZED DOCTORS SECTION */}
-      <div className="space-y-4">
+      <div className="space-y-4 min-h-[280px] [contain:layout]">
         <div className="flex items-center gap-2">
           <Lock className="w-5 h-5 text-emerald-600" />
           <h3 className="text-lg font-bold text-slate-900">
-            Currently Authorized Doctors ({permissions.length})
+            Currently Authorized Doctors ({loading ? '...' : permissions.length})
           </h3>
         </div>
 
-        {permissions.length === 0 ? (
+        {loading ? (
+          <LoadingSkeleton count={2} />
+        ) : permissions.length === 0 ? (
           <EmptyState
             icon={KeyRound}
             title="No authorized doctors"
@@ -228,7 +307,7 @@ export const AccessPermissionsPage = () => {
                   <Button
                     variant="danger"
                     size="sm"
-                    onClick={() => handleRevoke(perm._id)}
+                    onClick={() => handleRevoke(perm)}
                   >
                     Revoke Access
                   </Button>

@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import Modal from '../common/Modal';
 import Button from '../common/Button';
+import CameraScannerPanel from './CameraScannerPanel';
 import { FileCheck, UploadCloud, Plus, Trash2 } from 'lucide-react';
 import api from '../../services/api';
-import toast from 'react-hot-toast';
+import { showActionToast } from '../../utils/notifyToast';
 
-export const UploadReportModal = ({ isOpen, onClose, patientId, onSuccess }) => {
+export const UploadReportModal = ({ isOpen, onClose, patientId, onSuccess, initialScannerOpen = false }) => {
   const [loading, setLoading] = useState(false);
   const [reportName, setReportName] = useState('');
   const [testType, setTestType] = useState('Blood test');
@@ -28,10 +29,49 @@ export const UploadReportModal = ({ isOpen, onClose, patientId, onSuccess }) => 
     setStructuredResults(structuredResults.filter((_, i) => i !== idx));
   };
 
+  const handleScanComplete = ({ file, scanResult }) => {
+    if (file) {
+      setSelectedFile(file);
+    }
+    if (!scanResult) return;
+
+    if (scanResult.title) setReportName(scanResult.title);
+    if (scanResult.testType) setTestType(scanResult.testType);
+    if (scanResult.doctorOrLabName) setLaboratory(scanResult.doctorOrLabName);
+    if (scanResult.date) setTestDate(scanResult.date);
+
+    const medLines = (scanResult.extractedMedicines || [])
+      .map((m) => `- ${m.name}${m.dosage ? ` (${m.dosage})` : ''}${m.frequency ? `, ${m.frequency}` : ''}${m.duration ? ` for ${m.duration}` : ''}`)
+      .join('\n');
+
+    const combinedSummary = [
+      scanResult.summary,
+      scanResult.diagnosisDetected ? `Diagnosis Detected: ${scanResult.diagnosisDetected}` : '',
+      medLines ? `Detected Prescription Medicines:\n${medLines}` : '',
+      scanResult.transcribedText ? `Transcribed Text:\n${scanResult.transcribedText}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    if (combinedSummary) setResultSummary(combinedSummary);
+
+    if (Array.isArray(scanResult.structuredResults) && scanResult.structuredResults.length > 0) {
+      setStructuredResults(
+        scanResult.structuredResults.map((r) => ({
+          testName: r.testName || '',
+          value: r.value || '',
+          unit: r.unit || '',
+          referenceRange: r.referenceRange || '',
+          flag: ['Normal', 'High', 'Low', 'Critical'].includes(r.flag) ? r.flag : 'Normal',
+        }))
+      );
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!reportName || !laboratory) {
-      toast.error('Report name and laboratory name are required.');
+      showActionToast({ title: 'Missing Fields', message: 'Report name and laboratory/clinic name are required.', variant: 'error' });
       return;
     }
 
@@ -59,12 +99,20 @@ export const UploadReportModal = ({ isOpen, onClose, patientId, onSuccess }) => 
       });
 
       if (res.data.success) {
-        toast.success(res.data.message || 'Diagnostic report saved successfully!');
+        showActionToast({
+          title: 'Report Saved',
+          message: res.data.message || 'Diagnostic report saved to MediVault & Cloud Storage.',
+          variant: 'success',
+        });
         if (onSuccess) onSuccess(res.data.data);
         onClose();
       }
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to upload report.');
+      showActionToast({
+        title: 'Upload Failed',
+        message: err.response?.data?.message || 'Failed to upload report.',
+        variant: 'error',
+      });
     } finally {
       setLoading(false);
     }
@@ -74,11 +122,12 @@ export const UploadReportModal = ({ isOpen, onClose, patientId, onSuccess }) => 
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title="Upload Diagnostic Lab Report"
-      subtitle="Upload PDF or imaging file and add structured values"
+      title="Scan or Upload Medical Report / Rx"
+      subtitle="Use your camera to scan lab reports or handwritten prescriptions, or upload a PDF/image"
       maxWidth="max-w-2xl"
     >
       <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+        <CameraScannerPanel onScanComplete={handleScanComplete} defaultExpanded={initialScannerOpen} />
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block font-semibold text-slate-700 mb-1">Report Name *</label>

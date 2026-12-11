@@ -4,9 +4,10 @@ import Button from '../../components/common/Button';
 import Modal from '../../components/common/Modal';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import EmptyState from '../../components/common/EmptyState';
+import CameraScannerPanel from '../../components/forms/CameraScannerPanel';
 import api from '../../services/api';
-import toast from 'react-hot-toast';
-import { FolderOpen, UploadCloud, Plus, Search } from 'lucide-react';
+import { showActionToast } from '../../utils/notifyToast';
+import { FolderOpen, UploadCloud, Search, Camera } from 'lucide-react';
 
 export const DocumentsPage = () => {
   const [documents, setDocuments] = useState([]);
@@ -14,8 +15,9 @@ export const DocumentsPage = () => {
   const [category, setCategory] = useState('All');
   const [search, setSearch] = useState('');
 
-  // Upload Modal
+  // Upload & Scanner Modal
   const [showModal, setShowModal] = useState(false);
+  const [openCameraFirst, setOpenCameraFirst] = useState(false);
   const [modalLoading, setModalLoading] = useState(false);
   const [title, setTitle] = useState('');
   const [docCategory, setDocCategory] = useState('Hospital discharge summaries');
@@ -42,17 +44,46 @@ export const DocumentsPage = () => {
   const handleDelete = async (id) => {
     try {
       await api.delete(`/documents/${id}`);
-      toast.success('Document removed from vault.');
+      showActionToast({ title: 'Document Removed', message: 'Document removed from your vault.', variant: 'info' });
       fetchDocuments();
     } catch (err) {
-      toast.error('Failed to remove document.');
+      showActionToast({ title: 'Delete Failed', message: 'Failed to remove document.', variant: 'error' });
     }
+  };
+
+  const handleScanComplete = ({ file, scanResult }) => {
+    if (file) setSelectedFile(file);
+    if (!scanResult) return;
+
+    if (scanResult.title) setTitle(scanResult.title);
+
+    if (scanResult.documentType === 'Handwritten Prescription' || scanResult.handwritingDetected) {
+      setDocCategory('Prescriptions');
+    } else if (scanResult.documentType === 'Lab Report') {
+      setDocCategory('Lab reports');
+    } else if (scanResult.documentType === 'Discharge Summary') {
+      setDocCategory('Hospital discharge summaries');
+    }
+
+    const medLines = (scanResult.extractedMedicines || [])
+      .map((m) => `- ${m.name}${m.dosage ? ` (${m.dosage})` : ''}${m.frequency ? `, ${m.frequency}` : ''}`)
+      .join('\n');
+
+    const fullNotes = [
+      scanResult.summary,
+      medLines ? `Detected Prescription Medicines:\n${medLines}` : '',
+      scanResult.transcribedText ? `Transcribed Handwriting / Text:\n${scanResult.transcribedText}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    if (fullNotes) setNotes(fullNotes);
   };
 
   const handleUploadSubmit = async (e) => {
     e.preventDefault();
     if (!title || !selectedFile) {
-      toast.error('Title and file are required.');
+      showActionToast({ title: 'Missing Details', message: 'Document title and scanned/attached file are required.', variant: 'error' });
       return;
     }
 
@@ -69,7 +100,7 @@ export const DocumentsPage = () => {
       });
 
       if (res.data.success) {
-        toast.success('Document uploaded to vault.');
+        showActionToast({ title: 'Document Archived', message: 'Medical document saved securely in Document Vault.', variant: 'success' });
         fetchDocuments();
         setShowModal(false);
         setTitle('');
@@ -77,7 +108,11 @@ export const DocumentsPage = () => {
         setSelectedFile(null);
       }
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to upload document.');
+      showActionToast({
+        title: 'Upload Failed',
+        message: err.response?.data?.message || 'Failed to upload document.',
+        variant: 'error',
+      });
     } finally {
       setModalLoading(false);
     }
@@ -102,23 +137,42 @@ export const DocumentsPage = () => {
     return true;
   });
 
-  if (loading) return <LoadingSkeleton count={3} />;
-
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/90 shadow-card flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-6 [overflow-anchor:none]">
+      {/* Header always mounted immediately to keep CLS near 0.00 */}
+      <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/90 shadow-card flex flex-wrap items-center justify-between gap-4 min-h-[132px]">
         <div>
           <span className="text-xs uppercase font-bold tracking-wider text-medivault-700">Encrypted Repository</span>
           <h1 className="text-2xl font-black text-slate-900 tracking-tight mt-1">Medical Document Vault</h1>
           <p className="text-xs text-slate-500 mt-1 max-w-xl">
-            Securely upload, preview, and archive discharge summaries, surgery records, insurance cards, and certificates.
+            Scan handwritten prescriptions or upload discharge summaries, surgery records, and certificates.
           </p>
         </div>
 
-        <Button variant="primary" size="md" icon={UploadCloud} onClick={() => setShowModal(true)}>
-          Upload Medical Document
-        </Button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button
+            variant="secondary"
+            size="md"
+            icon={Camera}
+            onClick={() => {
+              setOpenCameraFirst(true);
+              setShowModal(true);
+            }}
+          >
+            Scan Rx / Document (Camera)
+          </Button>
+          <Button
+            variant="primary"
+            size="md"
+            icon={UploadCloud}
+            onClick={() => {
+              setOpenCameraFirst(false);
+              setShowModal(true);
+            }}
+          >
+            Upload Medical Document
+          </Button>
+        </div>
       </div>
 
       {/* Filter & Search Bar */}
@@ -151,38 +205,47 @@ export const DocumentsPage = () => {
         </div>
       </div>
 
-      {filtered.length === 0 ? (
-        <EmptyState
-          icon={FolderOpen}
-          title="No documents in this category"
-          description="Upload medical certificates, discharge forms, and imaging PDFs."
-          actionText="Upload Document"
-          onAction={() => setShowModal(true)}
-        />
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filtered.map((doc) => (
-            <DocumentCard key={doc._id} document={doc} onDelete={handleDelete} />
-          ))}
-        </div>
-      )}
+      <div className="min-h-[260px]">
+        {loading ? (
+          <LoadingSkeleton count={3} />
+        ) : filtered.length === 0 ? (
+          <EmptyState
+            icon={FolderOpen}
+            title="No documents in this category"
+            description="Scan handwritten prescriptions or upload medical certificates, discharge forms, and imaging PDFs."
+            actionText="Scan or Upload Document"
+            onAction={() => {
+              setOpenCameraFirst(false);
+              setShowModal(true);
+            }}
+          />
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+            {filtered.map((doc) => (
+              <DocumentCard key={doc._id} document={doc} onDelete={handleDelete} />
+            ))}
+          </div>
+        )}
+      </div>
 
-      {/* Upload Modal */}
+      {/* Upload & Camera Scanner Modal */}
       {showModal && (
         <Modal
           isOpen={showModal}
           onClose={() => setShowModal(false)}
-          title="Upload Medical Document"
-          subtitle="Archive clinical records securely in your patient vault"
-          maxWidth="max-w-md"
+          title="Scan or Upload Medical Document"
+          subtitle="Use your camera to auto-detect handwritten prescriptions or upload a PDF/image"
+          maxWidth="max-w-2xl"
         >
           <form onSubmit={handleUploadSubmit} className="space-y-4 text-xs">
+            <CameraScannerPanel onScanComplete={handleScanComplete} defaultExpanded={openCameraFirst} />
+
             <div>
               <label className="block font-semibold text-slate-700 mb-1">Document Title *</label>
               <input
                 type="text"
                 required
-                placeholder="e.g. Discharge Summary Northwestern"
+                placeholder="e.g. Discharge Summary or Scanned Prescription"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-800"
@@ -203,14 +266,19 @@ export const DocumentsPage = () => {
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Attach File (PDF, PNG, JPG) *</label>
+              <label className="block font-semibold text-slate-700 mb-1">Attach File (Auto-attached after Camera Scan) *</label>
               <input
                 type="file"
-                required
+                required={!selectedFile}
                 accept=".pdf,.png,.jpg,.jpeg,.doc,.docx"
                 onChange={(e) => setSelectedFile(e.target.files[0])}
                 className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-800 text-xs"
               />
+              {selectedFile && (
+                <p className="text-[11px] text-emerald-700 font-semibold mt-1">
+                  Attached: {selectedFile.name}
+                </p>
+              )}
             </div>
 
             <div>

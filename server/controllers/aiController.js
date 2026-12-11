@@ -647,6 +647,120 @@ export const patientCareAssistant = async (req, res, next) => {
   }
 };
 
+// @desc    Scan medical report or handwritten prescription via camera/image using Gemini Vision OCR
+// @route   POST /api/ai/scan-document
+export const scanMedicalDocument = async (req, res, next) => {
+  try {
+    const { imageBase64, mimeType = 'image/jpeg', fileName = 'scanned-document.jpg' } = req.body;
+
+    if (!imageBase64 || typeof imageBase64 !== 'string') {
+      return res.status(400).json({
+        success: false,
+        message: 'Please capture or upload an image/PDF to scan.',
+      });
+    }
+
+    const base64Match = imageBase64.match(/^data:([^;]+);base64,(.+)$/);
+    const detectedMime = base64Match ? base64Match[1] : mimeType;
+    const cleanBase64 = base64Match ? base64Match[2] : imageBase64;
+
+    const allowedMimes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'application/pdf'];
+    if (!allowedMimes.includes(detectedMime.toLowerCase())) {
+      return res.status(400).json({
+        success: false,
+        message: 'Supported scan formats: JPG, PNG, WebP, or PDF.',
+      });
+    }
+
+    const todayIso = new Date().toISOString().split('T')[0];
+
+    const systemInstruction =
+      'You are a careful medical document and handwritten prescription OCR assistant for MediVault. ' +
+      'Transcribe clearly what is visible in the image (including doctor handwriting on prescriptions or printed lab test tables). ' +
+      'Never invent unreadable words — mark unclear handwriting as "[unclear]" rather than guessing. ' +
+      'Return valid JSON matching the exact requested keys.';
+
+    const prompt = `Analyze this scanned medical image (${fileName}). Detect if it is a handwritten prescription, printed lab report, discharge summary, or other medical document.
+
+Return JSON with this exact schema:
+{
+  "documentType": "Handwritten Prescription" | "Lab Report" | "Discharge Summary" | "Other",
+  "handwritingDetected": boolean,
+  "confidence": "High" | "Medium" | "Low",
+  "title": "Short clear title for this record",
+  "testType": "Blood test" | "CBC" | "Lipid profile" | "Blood glucose" | "Thyroid" | "Urine test" | "X-ray" | "MRI" | "CT scan" | "Ultrasound" | "ECG" | "Other",
+  "doctorOrLabName": "Detected clinic, lab, or doctor name (or empty string)",
+  "date": "YYYY-MM-DD if visible, otherwise ${todayIso}",
+  "diagnosisDetected": "Detected diagnosis/complaint if visible (or empty string)",
+  "transcribedText": "Full line-by-line transcription of handwritten or printed text",
+  "extractedMedicines": [
+    { "name": "Medicine name", "dosage": "e.g. 500mg / 1 tab", "frequency": "e.g. Twice daily", "duration": "e.g. 5 days", "instructions": "e.g. After food" }
+  ],
+  "structuredResults": [
+    { "testName": "Test parameter", "value": "Result value", "unit": "Unit", "referenceRange": "Printed range if shown", "flag": "Normal" | "High" | "Low" | "Critical" }
+  ],
+  "summary": "Clear 2-3 sentence summary explaining what was detected, noting that a qualified doctor should confirm handwritten entries."
+}`;
+
+    const geminiResult = await callGeminiJSON({
+      systemInstruction,
+      prompt,
+      temperature: 0.1,
+      inlineData: {
+        mimeType: detectedMime === 'image/jpg' ? 'image/jpeg' : detectedMime,
+        data: cleanBase64,
+      },
+    });
+
+    const aiData = geminiResult.usedGemini && geminiResult.data ? geminiResult.data : null;
+
+    const scanResult = aiData
+      ? {
+          documentType: aiData.documentType || 'Other',
+          handwritingDetected: Boolean(aiData.handwritingDetected),
+          confidence: aiData.confidence || 'Medium',
+          title: aiData.title || `Scanned ${aiData.documentType || 'Medical Record'}`,
+          testType: aiData.testType || 'Other',
+          doctorOrLabName: aiData.doctorOrLabName || '',
+          date: /^\d{4}-\d{2}-\d{2}$/.test(aiData.date || '') ? aiData.date : todayIso,
+          diagnosisDetected: aiData.diagnosisDetected || '',
+          transcribedText: aiData.transcribedText || '',
+          extractedMedicines: Array.isArray(aiData.extractedMedicines) ? aiData.extractedMedicines : [],
+          structuredResults: Array.isArray(aiData.structuredResults) ? aiData.structuredResults : [],
+          summary:
+            aiData.summary ||
+            'Document scanned cleanly. Please review extracted text and confirm details before saving.',
+        }
+      : {
+          documentType: 'Other',
+          handwritingDetected: false,
+          confidence: 'Low',
+          title: fileName.replace(/\.[^.]+$/, '') || 'Scanned Medical Document',
+          testType: 'Other',
+          doctorOrLabName: '',
+          date: todayIso,
+          diagnosisDetected: '',
+          transcribedText: '',
+          extractedMedicines: [],
+          structuredResults: [],
+          summary:
+            'Live Gemini Vision OCR is currently unavailable. Your scanned photo is attached cleanly — please verify the title and notes before saving.',
+        };
+
+    res.status(200).json({
+      success: true,
+      data: {
+        aiProvider: geminiResult.provider,
+        aiModel: geminiResult.model,
+        generatedByGemini: geminiResult.usedGemini,
+        scanResult,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 // @desc    Return live Google Cloud Platform & Gemini AI integration telemetry
 // @route   GET /api/ai/gcp-status
 export const getCloudTelemetry = async (req, res, next) => {

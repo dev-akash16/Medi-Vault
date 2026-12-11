@@ -172,26 +172,27 @@ export const approveAccessRequest = async (req, res, next) => {
       { upsert: true, new: true }
     );
 
-    // Notify Doctor
-    await createNotification({
-      recipient: accessRequest.doctor.user._id,
-      title: 'Patient Consent Granted',
-      message: `${req.user.name} approved your access request. You can now access their medical records.`,
-      type: 'access_response',
-      link: `/doctor/patients/${accessRequest.patient.patientId}`,
-    });
-
-    await logAudit({
-      actor: req.user._id,
-      actorName: req.user.name,
-      actorRole: 'patient',
-      action: 'CONSENT_GRANTED',
-      targetType: 'AccessPermission',
-      targetId: permission._id,
-      patient: accessRequest.patient._id,
-      purpose: 'Patient consent authorized for medical record sharing',
-      req,
-    });
+    // Notify Doctor & record AuditLog in parallel for sub-100ms API response
+    await Promise.all([
+      createNotification({
+        recipient: accessRequest.doctor.user._id,
+        title: 'Patient Consent Granted',
+        message: `${req.user.name} approved your access request. You can now access their medical records.`,
+        type: 'access_response',
+        link: `/doctor/patients/${accessRequest.patient.patientId}`,
+      }),
+      logAudit({
+        actor: req.user._id,
+        actorName: req.user.name,
+        actorRole: 'patient',
+        action: 'CONSENT_GRANTED',
+        targetType: 'AccessPermission',
+        targetId: permission._id,
+        patient: accessRequest.patient._id,
+        purpose: 'Patient consent authorized for medical record sharing',
+        req,
+      }),
+    ]);
 
     res.status(200).json({
       success: true,

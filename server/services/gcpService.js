@@ -160,7 +160,12 @@ export const getGcpAccessToken = async (scope = 'https://www.googleapis.com/auth
  * Supports GEMINI_API_KEY OR Google Cloud ADC / Cloud Run OAuth2 Bearer token.
  * Gracefully falls back if neither is configured or reachable.
  */
-export const callGeminiJSON = async ({ systemInstruction, prompt, temperature = 0.2 }) => {
+export const callGeminiJSON = async ({
+  systemInstruction,
+  prompt,
+  temperature = 0.2,
+  inlineData = null,
+}) => {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
   const model = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
   const projectId = (process.env.GCP_PROJECT_ID || 'medi-vault-2026').trim();
@@ -180,6 +185,16 @@ export const callGeminiJSON = async ({ systemInstruction, prompt, temperature = 
     };
   }
 
+  const userParts = [{ text: prompt }];
+  if (inlineData && inlineData.data && inlineData.mimeType) {
+    userParts.push({
+      inlineData: {
+        mimeType: inlineData.mimeType,
+        data: inlineData.data,
+      },
+    });
+  }
+
   const bodyPayload = {
     systemInstruction: {
       parts: [{ text: systemInstruction }],
@@ -187,7 +202,7 @@ export const callGeminiJSON = async ({ systemInstruction, prompt, temperature = 
     contents: [
       {
         role: 'user',
-        parts: [{ text: prompt }],
+        parts: userParts,
       },
     ],
     generationConfig: {

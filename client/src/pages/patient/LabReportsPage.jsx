@@ -5,13 +5,14 @@ import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import EmptyState from '../../components/common/EmptyState';
 import UploadReportModal from '../../components/forms/UploadReportModal';
 import api from '../../services/api';
-import { FileCheck, Plus, UploadCloud } from 'lucide-react';
+import { FileCheck, UploadCloud, Camera } from 'lucide-react';
 
 export const LabReportsPage = () => {
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('All');
   const [showUploadModal, setShowUploadModal] = useState(false);
+  const [openCameraFirst, setOpenCameraFirst] = useState(false);
 
   const fetchReports = async () => {
     try {
@@ -50,23 +51,42 @@ export const LabReportsPage = () => {
     return r.testType?.toLowerCase() === filter.toLowerCase();
   });
 
-  if (loading) return <LoadingSkeleton count={3} />;
-
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/90 shadow-card flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-6 [overflow-anchor:none]">
+      {/* Header always mounted immediately to keep CLS near 0.00 */}
+      <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/90 shadow-card flex flex-wrap items-center justify-between gap-4 min-h-[132px]">
         <div>
           <span className="text-xs uppercase font-bold tracking-wider text-medivault-700">Diagnostic Vault</span>
           <h1 className="text-2xl font-black text-slate-900 tracking-tight mt-1">Laboratory & Diagnostic Reports</h1>
           <p className="text-xs text-slate-500 mt-1 max-w-xl">
-            Verified laboratory tests, imaging reports, and pathology panels with interactive AI educational explanations.
+            Verified laboratory tests, imaging reports, and camera-scanned prescriptions with AI handwriting detection.
           </p>
         </div>
 
-        <Button variant="primary" size="md" icon={UploadCloud} onClick={() => setShowUploadModal(true)}>
-          Upload Diagnostic Report
-        </Button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button
+            variant="secondary"
+            size="md"
+            icon={Camera}
+            onClick={() => {
+              setOpenCameraFirst(true);
+              setShowUploadModal(true);
+            }}
+          >
+            Scan Report / Rx (Camera)
+          </Button>
+          <Button
+            variant="primary"
+            size="md"
+            icon={UploadCloud}
+            onClick={() => {
+              setOpenCameraFirst(false);
+              setShowUploadModal(true);
+            }}
+          >
+            Upload Diagnostic Report
+          </Button>
+        </div>
       </div>
 
       {/* Filter Tabs */}
@@ -86,26 +106,34 @@ export const LabReportsPage = () => {
         ))}
       </div>
 
-      {filtered.length === 0 ? (
-        <EmptyState
-          icon={FileCheck}
-          title="No diagnostic reports found"
-          description="Uploaded blood tests, pathology panels, and imaging reports will be safely archived here."
-          actionText="Upload Report"
-          onAction={() => setShowUploadModal(true)}
-        />
-      ) : (
-        <div className="space-y-6">
-          {filtered.map((report) => (
-            <LabReportCard key={report._id} report={report} />
-          ))}
-        </div>
-      )}
+      <div className="min-h-[280px]">
+        {loading ? (
+          <LoadingSkeleton count={3} />
+        ) : filtered.length === 0 ? (
+          <EmptyState
+            icon={FileCheck}
+            title="No diagnostic reports found"
+            description="Uploaded blood tests, camera scans, and imaging reports will be safely archived here."
+            actionText="Scan or Upload Report"
+            onAction={() => {
+              setOpenCameraFirst(false);
+              setShowUploadModal(true);
+            }}
+          />
+        ) : (
+          <div className="space-y-6">
+            {filtered.map((report) => (
+              <LabReportCard key={report._id} report={report} />
+            ))}
+          </div>
+        )}
+      </div>
 
-      {/* Upload Modal */}
+      {/* Upload / Camera Scanner Modal */}
       {showUploadModal && (
         <UploadReportModal
           isOpen={showUploadModal}
+          initialScannerOpen={openCameraFirst}
           onClose={() => setShowUploadModal(false)}
           onSuccess={fetchReports}
         />

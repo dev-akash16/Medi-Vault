@@ -63,10 +63,6 @@ export const PatientDashboard = () => {
     fetchDashboardData();
   }, []);
 
-  if (loading) {
-    return <LoadingSkeleton count={6} />;
-  }
-
   const counts = data?.counts || {};
   const activeConditions = data?.activeConditions || [];
   const currentMedicines = data?.currentMedicines || [];
@@ -75,9 +71,9 @@ export const PatientDashboard = () => {
   const allergies = data?.allergies || [];
 
   return (
-    <div className="space-y-8">
-      {/* Welcome Banner */}
-      <div className="bg-gradient-to-r from-medivault-900 via-medivault-800 to-medivault-900 rounded-3xl p-6 sm:p-8 text-white shadow-xl flex flex-wrap items-center justify-between gap-6 relative overflow-hidden">
+    <div className="space-y-8 [overflow-anchor:none]">
+      {/* Welcome Banner always mounted immediately to prevent CLS */}
+      <div className="bg-gradient-to-r from-medivault-900 via-medivault-800 to-medivault-900 rounded-3xl p-6 sm:p-8 text-white shadow-xl flex flex-wrap items-center justify-between gap-6 relative overflow-hidden min-h-[144px]">
         <div className="relative z-10 space-y-2">
           <div className="flex items-center gap-2">
             <span className="text-xs uppercase tracking-wider font-semibold text-cyan-400">
