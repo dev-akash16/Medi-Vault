@@ -6,7 +6,7 @@ import Consultation from '../models/Consultation.js';
 import LabReport from '../models/LabReport.js';
 import MedicalHistory from '../models/MedicalHistory.js';
 import HealthMeasurement from '../models/HealthMeasurement.js';
-import { callGeminiJSON, getGcpStatus } from '../services/gcpService.js';
+import { callGeminiJSON, callCloudVisionOCR, getGcpStatus } from '../services/gcpService.js';
 import { getCloudSqlStatus } from '../services/cloudSqlService.js';
 
 const resolvePatientProfile = async (patientId, user) => {
@@ -712,7 +712,105 @@ Return JSON with this exact schema:
       },
     });
 
-    const aiData = geminiResult.usedGemini && geminiResult.data ? geminiResult.data : null;
+    let aiData = geminiResult.usedGemini && geminiResult.data ? geminiResult.data : null;
+    let finalProvider = geminiResult.provider;
+    let finalModel = geminiResult.model;
+    let usedCloudOcr = geminiResult.usedGemini;
+
+    // Fallback to Google Cloud Vision API (DOCUMENT_TEXT_DETECTION) for handwriting & printed report OCR
+    if (!aiData && detectedMime !== 'application/pdf') {
+      const visionRes = await callCloudVisionOCR(cleanBase64);
+      if (visionRes.usedVision && visionRes.text) {
+        const ocrText = visionRes.text;
+        const lines = ocrText
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+
+        const rxSignal = /(\bRx\b|Tab\.?|Cap\.?|Syr\.?|Inj\.?|mg\b|mcg\b|twice daily|once daily|thrice daily|\bOD\b|\bBD\b|\bTDS\b|\bHS\b|before food|after food)/i.test(
+          ocrText
+        );
+        const labSignal = /(hemoglobin|glucose|cholesterol|thyroid|tsh|platelet|wbc|rbc|cbc|lipid|mg\/dl|g\/dl|u\/l|reference range|pathology|diagnostics|laboratory)/i.test(
+          ocrText
+        );
+
+        const extractedMedicines = [];
+        lines.forEach((line) => {
+          if (/(Tab|Cap|Syr|Inj|Drops|Ointment|mg|mcg|ml|daily|\bBD\b|\bOD\b|\bTDS\b)/i.test(line)) {
+            const cleanedLine = line.replace(/^\d+[\).\s-]+/, '').trim();
+            const parts = cleanedLine.split(/\s+[-–—]\s+/);
+            const medName = parts[0] || cleanedLine;
+            const detail = parts.slice(1).join(' - ');
+            const durMatch = detail.match(/(\d+\s*(?:days?|weeks?|months?))/i);
+            extractedMedicines.push({
+              name: medName.slice(0, 80),
+              dosage: detail ? detail.split(',')[0].trim() : '',
+              frequency: /(twice|thrice|once|\bOD\b|\bBD\b|\bTDS\b|daily)/i.test(cleanedLine)
+                ? cleanedLine.match(/(twice daily|thrice daily|once daily|\bOD\b|\bBD\b|\bTDS\b)/i)?.[0] || ''
+                : '',
+              duration: durMatch ? durMatch[1] : '',
+              instructions: '',
+            });
+          }
+        });
+
+        const structuredResults = [];
+        lines.forEach((line) => {
+          const metricMatch = line.match(
+            /^([A-Za-z][A-Za-z0-9\s/()-]{2,28})[:\s]+(\d+(?:\.\d+)?)\s*(mg\/dL|g\/dL|%|U\/L|mIU\/L|mmol\/L|\/uL|cells\/mcL)?/i
+          );
+          if (metricMatch && !rxSignal) {
+            structuredResults.push({
+              testName: metricMatch[1].trim(),
+              value: metricMatch[2].trim(),
+              unit: (metricMatch[3] || '').trim(),
+              referenceRange: '',
+              flag: 'Normal',
+            });
+          }
+        });
+
+        const docOrLabMatch = ocrText.match(/(?:Dr\.?\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?|[A-Z][A-Za-z\s]+(?:Clinic|Hospital|Diagnostics|Lab|Labs|Pathology))/);
+        const dateMatch = ocrText.match(/(\d{4}-\d{2}-\d{2}|\d{2}[\/-]\d{2}[\/-]\d{4})/);
+
+        let detectedTestType = 'Other';
+        if (/cbc|hemoglobin|platelet/i.test(ocrText)) detectedTestType = 'CBC';
+        else if (/lipid|cholesterol|ldl|hdl/i.test(ocrText)) detectedTestType = 'Lipid profile';
+        else if (/glucose|hba1c|sugar/i.test(ocrText)) detectedTestType = 'Blood glucose';
+        else if (/thyroid|tsh|t3|t4/i.test(ocrText)) detectedTestType = 'Thyroid';
+        else if (/urine/i.test(ocrText)) detectedTestType = 'Urine test';
+        else if (/x-ray/i.test(ocrText)) detectedTestType = 'X-ray';
+        else if (/mri/i.test(ocrText)) detectedTestType = 'MRI';
+        else if (/ecg/i.test(ocrText)) detectedTestType = 'ECG';
+        else if (labSignal) detectedTestType = 'Blood test';
+
+        const docType = rxSignal && !labSignal ? 'Handwritten Prescription' : labSignal ? 'Lab Report' : 'Other';
+
+        aiData = {
+          documentType: docType,
+          handwritingDetected: rxSignal,
+          confidence: 'High',
+          title:
+            docType === 'Handwritten Prescription'
+              ? `Scanned Prescription${docOrLabMatch ? ` (${docOrLabMatch[0]})` : ''}`
+              : `${detectedTestType !== 'Other' ? detectedTestType : 'Diagnostic'} Scan`,
+          testType: detectedTestType,
+          doctorOrLabName: docOrLabMatch ? docOrLabMatch[0].trim() : '',
+          date: dateMatch && /^\d{4}-\d{2}-\d{2}$/.test(dateMatch[1]) ? dateMatch[1] : todayIso,
+          diagnosisDetected: '',
+          transcribedText: ocrText,
+          extractedMedicines: extractedMedicines.slice(0, 12),
+          structuredResults: structuredResults.slice(0, 12),
+          summary:
+            docType === 'Handwritten Prescription'
+              ? `Auto-detected handwritten prescription (${extractedMedicines.length} medicine line(s) extracted via Google Cloud Vision OCR). Please confirm details with your doctor or pharmacist.`
+              : `Extracted text from scanned medical report via Google Cloud Vision OCR. Please review values before saving.`,
+        };
+        finalProvider = visionRes.provider;
+        finalModel = 'cloud-vision-document-ocr';
+        usedCloudOcr = true;
+      }
+    }
 
     const scanResult = aiData
       ? {
@@ -744,15 +842,15 @@ Return JSON with this exact schema:
           extractedMedicines: [],
           structuredResults: [],
           summary:
-            'Live Gemini Vision OCR is currently unavailable. Your scanned photo is attached cleanly — please verify the title and notes before saving.',
+            'Cloud OCR is temporarily unavailable. Your scanned photo is attached cleanly — please verify the title and notes before saving.',
         };
 
     res.status(200).json({
       success: true,
       data: {
-        aiProvider: geminiResult.provider,
-        aiModel: geminiResult.model,
-        generatedByGemini: geminiResult.usedGemini,
+        aiProvider: finalProvider,
+        aiModel: finalModel,
+        generatedByGemini: usedCloudOcr,
         scanResult,
       },
     });

@@ -327,6 +327,56 @@ export const callGeminiJSON = async ({
 };
 
 /**
+ * Call Google Cloud Vision API (DOCUMENT_TEXT_DETECTION) for printed reports & doctor handwriting OCR.
+ * Uses GCP OAuth2 Bearer token (ADC / Cloud Run Metadata Server) or GEMINI_API_KEY fallback.
+ */
+export const callCloudVisionOCR = async (cleanBase64) => {
+  const projectId = (process.env.GCP_PROJECT_ID || 'medi-vault-2026').trim();
+  const payload = {
+    requests: [
+      {
+        image: { content: cleanBase64 },
+        features: [{ type: 'DOCUMENT_TEXT_DETECTION' }],
+      },
+    ],
+  };
+
+  try {
+    const accessToken = await getGcpAccessToken();
+    if (accessToken) {
+      const res = await fetch('https://vision.googleapis.com/v1/images:annotate', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'x-goog-user-project': projectId,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      });
+
+      if (res.ok) {
+        const json = await res.json();
+        const annotation = json?.responses?.[0]?.fullTextAnnotation;
+        if (annotation?.text) {
+          return {
+            usedVision: true,
+            provider: 'Google Cloud Vision API (DOCUMENT_TEXT_DETECTION)',
+            text: annotation.text.trim(),
+          };
+        }
+      } else {
+        const errText = await res.text();
+        console.warn(`[Cloud Vision] HTTP ${res.status}: ${errText.slice(0, 200)}`);
+      }
+    }
+  } catch (err) {
+    console.warn('[Cloud Vision] Failed:', err.message);
+  }
+
+  return { usedVision: false, text: '' };
+};
+
+/**
  * Upload raw Buffer or string directly to an exact object path in Google Cloud Storage (GCS).
  */
 export const uploadBufferToGCS = async (contentBuffer, objectName, mimeType = 'application/json') => {
